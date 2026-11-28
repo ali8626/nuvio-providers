@@ -441,13 +441,13 @@ function hostOf(u) {
 }
 
 // وضع التشخيص: عند الفشل يظهر سطر في قائمة السيرفرات يشرح السبب. اجعله false بعد أن يعمل المزوّد.
-var DEBUG = false;
+var DEBUG = true;
 
 function debugStream(msg) {
   return [{ name: 'HDhub4u DEBUG', title: msg, url: 'https://example.com/debug.mp4', quality: 'Unknown', headers: {}, provider: 'hdhub4u' }];
 }
 
-async function getStreams(tmdbId, mediaType, season, episode) {
+async function getStreamsRaw(tmdbId, mediaType, season, episode) {
   var step = 'start';
   _dbg = [];
   function fail(m) { return DEBUG ? debugStream(m) : []; }
@@ -527,6 +527,40 @@ async function getStreams(tmdbId, mediaType, season, episode) {
     return fail('ERR at ' + step + ': ' + (err2 && err2.message ? err2.message : err2));
   }
 }
+
+// ===== ترتيب النتائج من الأعلى جودة إلى الأدنى وحذف الجودات غير المرغوبة =====
+// غيّر القائمة لإخفاء جودات أخرى، مثل ['720p', '480p']. اتركها [] لعرض كل الجودات.
+var HIDE_QUALITIES = ['720p'];
+
+function qualityNum(q) {
+  var m = /(\d{3,4})/.exec(String(q || ''));
+  if (m) return parseInt(m[1], 10);
+  if (/4k|uhd/i.test(String(q))) return 2160;
+  return 0;
+}
+
+function finalizeStreams(list) {
+  list = list || [];
+  var real = list.filter(function (s) { return !(s && /DEBUG/.test(String(s.name || ''))); });
+  var debug = list.filter(function (s) { return s && /DEBUG/.test(String(s.name || '')); });
+  real = real.filter(function (s) {
+    var q = qualityNum(s.quality) || qualityNum(s.title);
+    return HIDE_QUALITIES.map(qualityNum).indexOf(q) === -1;
+  });
+  var idx = {};
+  real.forEach(function (s, i) { idx[i] = s; s.__i = i; });
+  real.sort(function (a, b) {
+    var d = (qualityNum(b.quality) || qualityNum(b.title)) - (qualityNum(a.quality) || qualityNum(a.title));
+    return d !== 0 ? d : a.__i - b.__i;
+  });
+  real.forEach(function (s) { delete s.__i; });
+  return real.concat(debug);
+}
+
+async function getStreams(tmdbId, mediaType, season, episode) {
+  return finalizeStreams(await getStreamsRaw(tmdbId, mediaType, season, episode));
+}
+
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { getStreams: getStreams };
