@@ -365,12 +365,26 @@ async function resolveLink(url) {
   return [];
 }
 
-async function getStreams(tmdbId, mediaType, season, episode) {
+// وضع التشخيص: عند الفشل يظهر سطر في قائمة السيرفرات يشرح السبب. اجعله false بعد أن يعمل المزوّد.
+var DEBUG = true;
+
+function debugStream(msg) {
+  return [{ name: 'MoviesDrive DEBUG', title: msg, url: 'https://example.com/debug.mp4', quality: 'Unknown', headers: {}, provider: 'moviesdrive' }];
+}
+
+async function getStreamsRaw(tmdbId, mediaType, season, episode) {
+  var step = 'start';
+  function fail(m) { return DEBUG ? debugStream(m) : []; }
   try {
+    step = 'base';
     var base = await getBase();
+    step = 'meta (tmdb ' + tmdbId + ')';
     var meta = await getMeta(tmdbId, mediaType);
+    if (!meta || !meta.title) return fail('no title from metadata');
+    step = 'search "' + meta.title + '"';
     var page = await findPage(base, meta);
-    if (!page) return [];
+    if (!page) return fail('no search match for "' + meta.title + '" ' + (meta.year || '') + ' @ ' + base);
+    step = 'links';
 
     var buttons = parseButtons(page.html);
     var links = []; // { url, label }
@@ -400,6 +414,8 @@ async function getStreams(tmdbId, mediaType, season, episode) {
       return true;
     });
 
+    if (!links.length) return fail('page found but no hubcloud/gdflix links (buttons=' + buttons.length + ') ' + page.url);
+    step = 'resolve ' + links.length + ' links';
     var results = await Promise.all(links.map(async function (l) {
       var res = await resolveLink(l.url);
       return res.map(function (r) {
@@ -414,11 +430,47 @@ async function getStreams(tmdbId, mediaType, season, episode) {
       });
     }));
 
-    return results.reduce(function (acc, r) { return acc.concat(r); }, []);
+    var out = results.reduce(function (acc, r) { return acc.concat(r); }, []);
+    if (!out.length) return fail('found ' + links.length + ' links but extractors returned nothing');
+    return out;
   } catch (e) {
-    return [];
+    return fail('ERR at ' + step + ': ' + (e && e.message ? e.message : e));
   }
 }
+
+// ===== ترتيب النتائج من الأعلى جودة إلى الأدنى وحذف الجودات غير المرغوبة =====
+// غيّر القائمة لإخفاء جودات أخرى، مثل ['720p', '480p']. اتركها [] لعرض كل الجودات.
+var HIDE_QUALITIES = ['720p'];
+
+function qualityNum(q) {
+  var m = /(\d{3,4})/.exec(String(q || ''));
+  if (m) return parseInt(m[1], 10);
+  if (/4k|uhd/i.test(String(q))) return 2160;
+  return 0;
+}
+
+function finalizeStreams(list) {
+  list = list || [];
+  var real = list.filter(function (s) { return !(s && /DEBUG/.test(String(s.name || ''))); });
+  var debug = list.filter(function (s) { return s && /DEBUG/.test(String(s.name || '')); });
+  real = real.filter(function (s) {
+    var q = qualityNum(s.quality) || qualityNum(s.title);
+    return HIDE_QUALITIES.map(qualityNum).indexOf(q) === -1;
+  });
+  var idx = {};
+  real.forEach(function (s, i) { idx[i] = s; s.__i = i; });
+  real.sort(function (a, b) {
+    var d = (qualityNum(b.quality) || qualityNum(b.title)) - (qualityNum(a.quality) || qualityNum(a.title));
+    return d !== 0 ? d : a.__i - b.__i;
+  });
+  real.forEach(function (s) { delete s.__i; });
+  return real.concat(debug);
+}
+
+async function getStreams(tmdbId, mediaType, season, episode) {
+  return finalizeStreams(await getStreamsRaw(tmdbId, mediaType, season, episode));
+}
+
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { getStreams: getStreams };
