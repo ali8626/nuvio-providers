@@ -457,7 +457,8 @@ async function getStreamsRaw(tmdbId, mediaType, season, episode) {
 
 // ===== ترتيب النتائج من الأعلى جودة إلى الأدنى وحذف الجودات غير المرغوبة =====
 // غيّر القائمة لإخفاء جودات أخرى، مثل ['720p', '480p']. اتركها [] لعرض كل الجودات.
-var HIDE_QUALITIES = ['720p'];
+// 2160p مخفية لأن ملفات 4K كبيرة (HEVC/HDR) وكثير من الأجهزة لا تشغّلها. احذفها من القائمة لإظهارها.
+var HIDE_QUALITIES = ['720p', '2160p'];
 
 function qualityNum(q) {
   var m = /(\d{3,4})/.exec(String(q || ''));
