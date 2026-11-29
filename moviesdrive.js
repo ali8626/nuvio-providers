@@ -59,9 +59,26 @@ async function getMeta(tmdbId, mediaType) {
   }
   // بدون مفتاح: نقرأ العنوان والسنة من صفحة TMDB العامة
   try {
-    var html = await getText('https://www.themoviedb.org/' + kind + '/' + tmdbId + '?language=en-US');
-    var t = /<title>\s*([^<]*?)\s*\((?:TV Series\s*)?(\d{4})/i.exec(html);
-    if (t) return { title: strip(t[1]), year: t[2], imdbId: '' };
+    // نحاول عدة صيغ ونرسل ترويسات تشبه المتصفح (الصفحة ترفض أحيانًا الطلبات البسيطة بخطأ 403)
+    var tmdbUrls = [
+      'https://www.themoviedb.org/' + kind + '/' + tmdbId + '?language=en-US',
+      'https://www.themoviedb.org/' + kind + '/' + tmdbId,
+      'https://www.themoviedb.org/' + kind + '/' + tmdbId + '/'
+    ];
+    for (var ti = 0; ti < tmdbUrls.length; ti++) {
+      try {
+        var tr = await fetch(tmdbUrls[ti], { headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'en-US,en;q=0.9',
+          'Referer': 'https://www.google.com/'
+        } });
+        if (!tr.ok) continue;
+        var html = await tr.text();
+        var t = /<title>\s*([^<]*?)\s*\((?:TV Series\s*)?(\d{4})/i.exec(html);
+        if (t) return { title: strip(t[1]), year: t[2], imdbId: '' };
+      } catch (e2) {}
+    }
   } catch (e) {}
   // احتياطي أخير (غير مؤكد العمل)
   var stremioType = kind === 'tv' ? 'series' : 'movie';
