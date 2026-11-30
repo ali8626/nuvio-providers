@@ -1,3 +1,4 @@
+
 {
   "id": "ali8626-providers",
   "name": "Ali Providers",
@@ -27,6 +28,20 @@
       "author": "ali8626",
       "supportedTypes": ["movie", "tv"],
       "filename": "hdhub4u.js",
+      "enabled": true,
+      "hasSettings": false,
+      "contentLanguage": ["en", "hi"],
+      "formats": ["mp4", "mkv"],
+      "supportsExternalPlayer": true
+    },
+    {
+      "id": "fourkhdhub",
+      "name": "✅️ FourKHDHub",
+      "description": "FourKHDHub extractor (HubCloud / Hubdrive)",
+      "version": "1.0.0",
+      "author": "ali8626",
+      "supportedTypes": ["movie", "tv"],
+      "filename": "FourKHDHub.js",
       "enabled": true,
       "hasSettings": false,
       "contentLanguage": ["en", "hi"],
