@@ -2,21 +2,13 @@
 // Best-effort scraping: sites change often, so every step is wrapped in try/catch.
 
 const UA = 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36';
-const TIMEOUT_MS = 8000;
 
 async function get(url) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
-  try {
-    const res = await fetch(url, {
-      headers: { 'User-Agent': UA, 'Accept-Language': 'en-US,en;q=0.9' },
-      signal: ctrl.signal
-    });
-    if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + url);
-    return await res.text();
-  } finally {
-    clearTimeout(timer);
-  }
+  const res = await fetch(url, {
+    headers: { 'User-Agent': UA, 'Accept-Language': 'en-US,en;q=0.9' }
+  });
+  if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + url);
+  return await res.text();
 }
 
 function stripTags(html) {
@@ -117,20 +109,12 @@ async function fromImdbGraphql(imdbId) {
   const query = 'query { title(id: "' + imdbId + '") { parentsGuide { categories { ' +
     'category { id text } severity { text } ' +
     'guideItems(first: 5) { edges { node { isSpoiler text { plainText } } } } } } } }';
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
-  let res, body;
-  try {
-    res = await fetch('https://api.graphql.imdb.com/', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'User-Agent': UA },
-      body: JSON.stringify({ query }),
-      signal: ctrl.signal
-    });
-    body = await res.text();
-  } finally {
-    clearTimeout(timer);
-  }
+  const res = await fetch('https://api.graphql.imdb.com/', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'User-Agent': UA },
+    body: JSON.stringify({ query })
+  });
+  const body = await res.text();
   if (!res.ok) throw new Error('GraphQL HTTP ' + res.status);
   const j = JSON.parse(body);
   const cats = (((j.data || {}).title || {}).parentsGuide || {}).categories || [];
