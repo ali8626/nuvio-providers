@@ -28,7 +28,35 @@ function findTimes(text) {
   return Array.from(new Set(out));
 }
 
+// Fallback when TMDB blocks the page (HTTP 403): map TMDB id -> IMDb id via Wikidata (no key).
+async function tmdbInfoWikidata(tmdbId, mediaType) {
+  const prop = mediaType === 'tv' ? 'P4983' : 'P4947';
+  const q = 'SELECT ?imdb ?label ?date WHERE { ?i wdt:' + prop + ' "' + String(tmdbId).replace(/[^0-9]/g, '') +
+    '" . ?i wdt:P345 ?imdb . OPTIONAL { ?i rdfs:label ?label FILTER(lang(?label)="en") } ' +
+    'OPTIONAL { ?i wdt:P577 ?date } } LIMIT 1';
+  const url = 'https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q);
+  const res = await fetch(url, { headers: { 'User-Agent': 'NuvioAdvisory/1.0 (personal use)', 'Accept': 'application/sparql-results+json' } });
+  if (!res.ok) throw new Error('Wikidata HTTP ' + res.status);
+  const j = await res.json();
+  const b = (j.results && j.results.bindings && j.results.bindings[0]) || null;
+  if (!b || !b.imdb) throw new Error('Wikidata: no IMDb id for TMDB ' + tmdbId);
+  const year = b.date && b.date.value ? b.date.value.slice(0, 4) : '';
+  return { imdbId: b.imdb.value, title: b.label ? b.label.value : '', year };
+}
+
 async function tmdbInfo(tmdbId, mediaType) {
+  try {
+    return await tmdbInfoPage(tmdbId, mediaType);
+  } catch (e1) {
+    try {
+      return await tmdbInfoWikidata(tmdbId, mediaType);
+    } catch (e2) {
+      throw new Error(e1.message + ' ; ' + e2.message);
+    }
+  }
+}
+
+async function tmdbInfoPage(tmdbId, mediaType) {
   // No API key: read title/year from the public TMDB page, then find the IMDb id.
   const type = mediaType === 'tv' ? 'tv' : 'movie';
   const html = await get('https://www.themoviedb.org/' + type + '/' + tmdbId + '?language=en-US');
