@@ -189,24 +189,6 @@ async function fromKidsInMind(title) {
   throw new Error(tried.join(', '));
 }
 
-// Plugged In (Focus on the Family): /movie-reviews/<title>-<year>/
-async function fromPluggedIn(title, year) {
-  const clean = title.toLowerCase().replace(/[^a-z0-9 ]/g, '').trim().replace(/ +/g, '-');
-  const slugs = year ? [clean + '-' + year, clean] : [clean];
-  const tried = [];
-  for (const slug of slugs) {
-    const url = 'https://www.pluggedin.com/movie-reviews/' + slug + '/';
-    try {
-      const text = stripTags(await get(url));
-      const m = text.match(/Sexual\s*(?:&|and)\s*Romantic\s*Content\s*(.*?)(?:Violent\s*Content|Crude\s*or\s*Profane|Drug\s*and\s*Alcohol|Other\s*Negative|$)/i);
-      if (!m || m[1].length < 20) { tried.push(slug + ':nomatch'); continue; }
-      const t = m[1].trim();
-      return { source: 'Plugged In', url, text: t.length > 300 ? t.slice(0, 297) + '...' : t, times: findTimes(t) };
-    } catch (e) { tried.push(slug + ':' + e.message.replace(/ https?:\S+/, '')); }
-  }
-  throw new Error(tried.join(', '));
-}
-
 // Free Google Translate endpoint (no key). Falls back to the original text on any failure.
 async function toArabic(text) {
   try {
@@ -236,75 +218,6 @@ async function fromTimings(imdbId) {
   };
 }
 
-// ---- Scenes estimated from SDH subtitles (sound cues like [moaning]) ----
-const OS_URL = 'https://opensubtitles-v3.strem.io/subtitles/';
-const CUE_RE = /(moan|orgasm|sensual|erotic|sexual|intimate|panting|heavy breath|breathing heavily|bed creak|bedsprings|headboard|making out|passionate)/i;
-
-function srtTime(t) {
-  const m = t.match(/(\d+):(\d+):(\d+)[,.](\d+)/);
-  return m ? (+m[1]) * 3600 + (+m[2]) * 60 + (+m[3]) : 0;
-}
-
-function parseSrt(text) {
-  const cues = [];
-  const blocks = text.replace(/\r/g, '').split(/\n\n+/);
-  for (const b of blocks) {
-    const m = b.match(/(\d+:\d+:\d+[,.]\d+)\s*-->\s*(\d+:\d+:\d+[,.]\d+)/);
-    if (!m) continue;
-    const body = b.slice(b.indexOf(m[0]) + m[0].length).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-    cues.push({ start: srtTime(m[1]), end: srtTime(m[2]), text: body });
-  }
-  return cues;
-}
-
-function fmt(sec) {
-  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), x = sec % 60;
-  const p = n => (n < 10 ? '0' : '') + n;
-  return h ? h + ':' + p(m) + ':' + p(x) : m + ':' + p(x);
-}
-
-// sound-description cues in brackets/parentheses (a sign this is an SDH file)
-function sdhCount(cues) {
-  return cues.filter(c => /[\[(][^\])]{3,}[\])]/.test(c.text)).length;
-}
-
-function findScenes(cues) {
-  const hits = cues.filter(c => {
-    const m = c.text.match(/[\[(][^\])]*[\])]/g);
-    return m && m.some(x => CUE_RE.test(x));
-  });
-  const groups = [];
-  for (const h of hits) {
-    const g = groups[groups.length - 1];
-    if (g && h.start - g.end <= 90) { g.end = Math.max(g.end, h.end); g.n++; }
-    else groups.push({ start: h.start, end: h.end, n: 1 });
-  }
-  return groups.filter(g => g.n >= 2).slice(0, 8);
-}
-
-async function fromSubtitles(imdbId, mediaType, season, episode) {
-  const id = mediaType === 'tv' ? imdbId + ':' + season + ':' + episode : imdbId;
-  const listUrl = OS_URL + (mediaType === 'tv' ? 'series' : 'movie') + '/' + id + '.json';
-  const list = JSON.parse(await get(listUrl));
-  const subs = (list.subtitles || []).filter(x => x.url && /^(en|eng)/i.test(x.lang || ''));
-  if (!subs.length) throw new Error('no English subtitles (' + (list.subtitles || []).length + ' total)');
-
-  const files = await Promise.all(subs.slice(0, 4).map(x => get(x.url).then(parseSrt).catch(() => [])));
-  let best = null, bestN = 0;
-  files.forEach(f => { const n = sdhCount(f); if (n > bestN) { best = f; bestN = n; } });
-  if (!best || bestN < 10) throw new Error('no SDH-style subtitle among ' + files.length + ' files');
-
-  const scenes = findScenes(best);
-  if (!scenes.length) throw new Error('SDH file found (' + bestN + ' cues) but no scene cues');
-  return {
-    source: 'مشاهد محتملة (من الترجمة)',
-    manual: true,
-    url: listUrl,
-    text: scenes.map(g => fmt(g.start) + '–' + fmt(g.end)).join(' ، ') + ' | تقدير تقريبي',
-    times: []
-  };
-}
-
 function debugEntry(msg) {
   return [{
     name: '⚠️ دليل المحتوى - DEBUG',
@@ -325,12 +238,10 @@ async function getStreams(tmdbId, mediaType, season, episode) {
     step = 'sources';
     const jobs = [
       fromTimings(info.imdbId).catch(() => null),
-      fromSubtitles(info.imdbId, mediaType, season, episode).catch(e => ({ err: 'Subs: ' + e.message })),
       fromImdb(info.imdbId).catch(e => ({ err: 'IMDb: ' + e.message }))
     ];
     if (info.title && mediaType !== 'tv') {
       jobs.push(fromKidsInMind(info.title).catch(e => ({ err: 'KIM: ' + e.message })));
-      jobs.push(fromPluggedIn(info.title, info.year).catch(e => ({ err: 'PluggedIn: ' + e.message })));
     }
     const all = await Promise.all(jobs);
     const results = all.filter(r => r && !r.err);
@@ -362,4 +273,4 @@ async function getStreams(tmdbId, mediaType, season, episode) {
   }
 }
 
-module.exports = { getStreams, _internal: { parseSrt, findScenes, sdhCount, fmt } };
+module.exports = { getStreams };
