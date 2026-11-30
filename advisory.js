@@ -1,14 +1,12 @@
-// advisory.js - Nuvio provider: content guide (scene info) shown as source entries.
+// advisory.js (no TMDB key needed) - Nuvio provider: content guide (scene info) shown as source entries.
 // Best-effort scraping: sites change often, so every step is wrapped in try/catch.
 
 const UA = 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36';
 
 async function get(url) {
-  const res = await fetch(url, {
-    headers: { 'User-Agent': UA, 'Accept-Language': 'en-US,en;q=0.9' }
-  });
+  const res = await fetch(url, { headers: { 'User-Agent': UA, 'Accept-Language': 'en-US,en;q=0.9' } });
   if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + url);
-  return await res.text();
+  return res.text();
 }
 
 function stripTags(html) {
@@ -21,49 +19,42 @@ function stripTags(html) {
     .trim();
 }
 
-// Normalizes a title for URL slugs: removes accents, keeps a-z0-9 and spaces.
-function slugify(s) {
-  return s
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9 ]/g, '')
-    .trim()
-    .replace(/ +/g, '-');
-}
-
-// Accepts 1368337, tt1368337, or similar, and returns tt + 7 digits when possible.
-function normalizeImdbId(id) {
-  const s = String(id || '').trim();
-  if (/^\d{1,10}$/.test(s)) return 'tt' + s.padStart(7, '0');
-  return s;
-}
-
-// Accepts only IMDb ids like tt0123456.
-function isImdbId(id) {
-  return typeof id === 'string' && /^tt\d{5,10}$/.test(id);
-}
-
 // timestamps like 12:30, 1:05:10, or "at 40 minutes"
 function findTimes(text) {
   const out = [];
   const re = /\b(\d{1,2}:\d{2}(?::\d{2})?)\b|\b(?:at|around|about)\s+(\d{1,3})\s*(?:min|minutes)\b/gi;
   let m;
-  while ((m = re.exec(text)) !== null) {
-    if (m[1]) {
-      const parts = m[1].split(':').map(Number);
-      // h:mm:ss -> check minutes and seconds; mm:ss -> check seconds
-      const minutes = parts.length === 3 ? parts[1] : parts[0];
-      const seconds = parts.length === 3 ? parts[2] : parts[1];
-      if (minutes > 59 || seconds > 59) continue;
-      out.push(m[1]);
-    } else {
-      out.push(m[2] + ' min');
-    }
-  }
+  while ((m = re.exec(text)) !== null) out.push(m[1] || m[2] + ' min');
   return Array.from(new Set(out));
 }
 
-// IMDb Parents Guide (HTML fallback).
+async function tmdbInfo(tmdbId, mediaType) {
+  // No API key: read title/year from the public TMDB page, then find the IMDb id.
+  const type = mediaType === 'tv' ? 'tv' : 'movie';
+  const html = await get('https://www.themoviedb.org/' + type + '/' + tmdbId + '?language=en-US');
+  const t = html.match(/<title>([^<]*)<\/title>/i);
+  if (!t) throw new Error('TMDB page title not found');
+  const raw = t[1]
+    .replace(/&#(\d+);/g, (m, n) => String.fromCharCode(parseInt(n, 10)))
+    .replace(/&#x([0-9a-f]+);/gi, (m, n) => String.fromCharCode(parseInt(n, 16)))
+    .replace(/&amp;/g, '&').replace(/&quot;/g, '"');
+  // e.g. "Obsession (2026) — The Movie Database (TMDB)"
+  const mm = raw.match(/^(.*?)\s*\((?:TV Series\s*)?(\d{4})\)/);
+  const title = (mm ? mm[1] : raw.split(/\s[\u2014\u2013-]\s/)[0]).trim();
+  const year = mm ? mm[2] : '';
+
+  const q = title.toLowerCase().replace(/[^a-z0-9 ]/g, '').trim().replace(/ +/g, '_');
+  let imdbId = null;
+  if (q) {
+    const j = JSON.parse(await get('https://v2.sg.media-imdb.com/suggestion/' + q[0] + '/' + q + '.json'));
+    const list = (j.d || []).filter(x => x.id && x.id.indexOf('tt') === 0);
+    const hit = list.find(x => year && String(x.y) === year) || list[0];
+    if (hit) imdbId = hit.id;
+  }
+  return { imdbId, title, year };
+}
+
+// IMDb Parents Guide (best-effort). Throws a descriptive error when nothing is found.
 async function fromImdbHtml(imdbId) {
   const url = 'https://www.imdb.com/title/' + imdbId + '/parentalguide';
   const html = await get(url);
@@ -76,8 +67,7 @@ async function fromImdbHtml(imdbId) {
     const re = /"plainText":"((?:[^"\\]|\\.)*)"/g;
     let m;
     while ((m = re.exec(chunk)) !== null && items.length < 4) {
-      let t;
-      try { t = JSON.parse('"' + m[1] + '"'); } catch (e) { continue; }
+      const t = m[1].replace(/\\n/g, ' ').replace(/\\"/g, '"');
       if (t.length > 20) items.push(t.length > 160 ? t.slice(0, 157) + '...' : t);
     }
   }
@@ -99,12 +89,14 @@ async function fromImdbHtml(imdbId) {
   }
 
   if (!items.length) {
-    throw new Error('page ' + html.length + ' chars, nudity marker ' + (i >= 0 ? 'yes' : 'no'));
+    throw new Error('page ' + html.length + ' chars, nudity marker ' + (i >= 0 ? 'yes' : 'no') +
+      ', text marker ' + (/Sex\s*&amp;\s*Nudity|Sex\s*&\s*Nudity/i.test(html) ? 'yes' : 'no'));
   }
-  return { source: 'IMDb', url, rating: sev || '', text: items.join(' | '), times: findTimes(items.join(' ')) };
+  const times = findTimes(items.join(' '));
+  return { source: 'IMDb', url, rating: sev || '', text: items.join(' | '), times };
 }
 
-// IMDb via its public GraphQL endpoint (unofficial).
+// IMDb via its public GraphQL endpoint (the HTML page is often blocked / empty)
 async function fromImdbGraphql(imdbId) {
   const query = 'query { title(id: "' + imdbId + '") { parentsGuide { categories { ' +
     'category { id text } severity { text } ' +
@@ -128,11 +120,12 @@ async function fromImdbGraphql(imdbId) {
     .map(t => (t.length > 180 ? t.slice(0, 177) + '...' : t));
   const sev = c.severity && c.severity.text ? c.severity.text : '';
   if (!items.length && !sev) throw new Error('GraphQL: nudity category empty');
+  const text = items.length ? items.join(' | ') : 'Severity: ' + sev;
   return {
     source: 'IMDb',
     url: 'https://www.imdb.com/title/' + imdbId + '/parentalguide',
     rating: sev,
-    text: items.length ? items.join(' | ') : 'Severity: ' + sev,
+    text,
     times: findTimes(items.join(' '))
   };
 }
@@ -145,40 +138,35 @@ async function fromImdb(imdbId) {
 }
 
 // Kids-In-Mind: URL pattern /<first letter>/<slug>.htm
-// Verify the folder for titles starting with a digit against the live site.
 async function fromKidsInMind(title) {
-  const clean = slugify(title);
-  const noArticle = clean.replace(/^(the|a|an)-/, '');
-  const bases = Array.from(new Set([clean, noArticle])).filter(Boolean);
+  const clean = title.toLowerCase().replace(/[^a-z0-9 ]/g, '').trim();
+  const noArticle = clean.replace(/^(the|a|an) /, '');
+  const base = [clean.replace(/ +/g, '-'), noArticle.replace(/ +/g, '-')];
   const slugs = [];
-  bases.forEach(b => {
+  base.forEach(b => {
     slugs.push(b + '-parents-guide-movie-review-rating'); // current site pattern
     slugs.push(b);                                        // old pattern
   });
   const tried = [];
   for (const slug of Array.from(new Set(slugs))) {
-    const folder = /^[a-z]/.test(slug) ? slug[0] : '0-9';
-    const url = 'https://kids-in-mind.com/' + folder + '/' + slug + '.htm';
+    const url = 'https://kids-in-mind.com/' + slug[0] + '/' + slug + '.htm';
     try {
       const text = stripTags(await get(url));
-      // stop at the next section label or at common footer text
-      const m = text.match(/SEX\s*\/\s*NUDITY\s*(\d+)\s*(.*?)(?:VIOLENCE\s*\/\s*GORE|PARENTS|REVIEWED BY|$)/i);
+      const m = text.match(/SEX\s*\/\s*NUDITY\s*(\d+)\s*(.*?)(?:VIOLENCE\s*\/\s*GORE|$)/i);
       if (!m) { tried.push(slug + ':nomatch'); continue; }
       const desc = m[2].length > 220 ? m[2].slice(0, 217) + '...' : m[2];
       return { source: 'Kids-In-Mind', url, rating: m[1] + '/10', text: desc, times: findTimes(m[2]) };
-    } catch (e) {
-      tried.push(slug + ':' + e.message.replace(/ https?:\S+/, ''));
-    }
+    } catch (e) { tried.push(slug + ':' + e.message.replace(/ https?:\S+/, '')); }
   }
   throw new Error(tried.join(', '));
 }
 
 // Plugged In (Focus on the Family): /movie-reviews/<title>-<year>/
 async function fromPluggedIn(title, year) {
-  const clean = slugify(title);
+  const clean = title.toLowerCase().replace(/[^a-z0-9 ]/g, '').trim().replace(/ +/g, '-');
   const slugs = year ? [clean + '-' + year, clean] : [clean];
   const tried = [];
-  for (const slug of Array.from(new Set(slugs))) {
+  for (const slug of slugs) {
     const url = 'https://www.pluggedin.com/movie-reviews/' + slug + '/';
     try {
       const text = stripTags(await get(url));
@@ -186,14 +174,12 @@ async function fromPluggedIn(title, year) {
       if (!m || m[1].length < 20) { tried.push(slug + ':nomatch'); continue; }
       const t = m[1].trim();
       return { source: 'Plugged In', url, text: t.length > 300 ? t.slice(0, 297) + '...' : t, times: findTimes(t) };
-    } catch (e) {
-      tried.push(slug + ':' + e.message.replace(/ https?:\S+/, ''));
-    }
+    } catch (e) { tried.push(slug + ':' + e.message.replace(/ https?:\S+/, '')); }
   }
   throw new Error(tried.join(', '));
 }
 
-// Free Google Translate endpoint (unofficial, no key). Falls back to the original text on failure.
+// Free Google Translate endpoint (no key). Falls back to the original text on any failure.
 async function toArabic(text) {
   try {
     const url = 'https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=ar&dt=t&q=' +
@@ -211,7 +197,6 @@ const TIMINGS_URL = 'https://raw.githubusercontent.com/ali8626/nuvio-providers/m
 
 async function fromTimings(imdbId) {
   const j = JSON.parse(await get(TIMINGS_URL + '?t=' + Date.now()));
-  if (!Object.prototype.hasOwnProperty.call(j, imdbId)) return null;
   const e = j[imdbId];
   if (!e || !e.scenes || !e.scenes.length) return null;
   return {
@@ -234,8 +219,7 @@ function srtTime(t) {
 
 function parseSrt(text) {
   const cues = [];
-  const clean = text.replace(/^\uFEFF/, '').replace(/\r/g, '');
-  const blocks = clean.split(/\n\n+/);
+  const blocks = text.replace(/\r/g, '').split(/\n\n+/);
   for (const b of blocks) {
     const m = b.match(/(\d+:\d+:\d+[,.]\d+)\s*-->\s*(\d+:\d+:\d+[,.]\d+)/);
     if (!m) continue;
@@ -256,8 +240,7 @@ function sdhCount(cues) {
   return cues.filter(c => /[\[(][^\])]{3,}[\])]/.test(c.text)).length;
 }
 
-// Groups nearby cues. Requires at least 2 strong cues in a group.
-function findScenes(cues, gapSec = 90) {
+function findScenes(cues) {
   const hits = cues.filter(c => {
     const m = c.text.match(/[\[(][^\])]*[\])]/g);
     return m && m.some(x => CUE_RE.test(x));
@@ -265,7 +248,7 @@ function findScenes(cues, gapSec = 90) {
   const groups = [];
   for (const h of hits) {
     const g = groups[groups.length - 1];
-    if (g && h.start - g.end <= gapSec) { g.end = Math.max(g.end, h.end); g.n++; }
+    if (g && h.start - g.end <= 90) { g.end = Math.max(g.end, h.end); g.n++; }
     else groups.push({ start: h.start, end: h.end, n: 1 });
   }
   return groups.filter(g => g.n >= 2).slice(0, 8);
@@ -304,32 +287,29 @@ function debugEntry(msg) {
   }];
 }
 
-// imdbId, title, and year come from the caller (TMDB is no longer used).
-async function getStreams(imdbId, mediaType, season, episode, title, year) {
+async function getStreams(tmdbId, mediaType, season, episode) {
   let step = 'start';
   try {
-    step = 'validate';
-    const imdb = normalizeImdbId(imdbId);
-    if (!isImdbId(imdb)) return debugEntry('Invalid IMDb id: ' + imdbId);
-    const type = mediaType === 'tv' ? 'tv' : 'movie';
-    const displayTitle = title || imdb;
+    step = 'tmdb-page';
+    const info = await tmdbInfo(tmdbId, mediaType);
+    if (!info.imdbId) return debugEntry('No IMDb id found for: ' + info.title + ' ' + info.year);
 
     step = 'sources';
     const jobs = [
-      fromTimings(imdb).catch(() => null),
-      fromSubtitles(imdb, type, season, episode).catch(e => ({ err: 'Subs: ' + e.message })),
-      fromImdb(imdb).catch(e => ({ err: 'IMDb: ' + e.message }))
+      fromTimings(info.imdbId).catch(() => null),
+      fromSubtitles(info.imdbId, mediaType, season, episode).catch(e => ({ err: 'Subs: ' + e.message })),
+      fromImdb(info.imdbId).catch(e => ({ err: 'IMDb: ' + e.message }))
     ];
-    if (title && type !== 'tv') {
-      jobs.push(fromKidsInMind(title).catch(e => ({ err: 'KIM: ' + e.message })));
-      jobs.push(fromPluggedIn(title, year).catch(e => ({ err: 'PluggedIn: ' + e.message })));
+    if (info.title && mediaType !== 'tv') {
+      jobs.push(fromKidsInMind(info.title).catch(e => ({ err: 'KIM: ' + e.message })));
+      jobs.push(fromPluggedIn(info.title, info.year).catch(e => ({ err: 'PluggedIn: ' + e.message })));
     }
     const all = await Promise.all(jobs);
     const results = all.filter(r => r && !r.err);
     const errors = all.filter(r => r && r.err).map(r => r.err);
 
     if (!results.length) {
-      return debugEntry('Nothing found for ' + displayTitle + ' (' + imdb + ') ' + errors.join(' ; '));
+      return debugEntry('Nothing found for ' + info.title + ' (' + info.imdbId + ') ' + errors.join(' ; '));
     }
 
     results.sort((x, y) => (y.manual ? 1 : 0) - (x.manual ? 1 : 0));
@@ -354,4 +334,4 @@ async function getStreams(imdbId, mediaType, season, episode, title, year) {
   }
 }
 
-module.exports = { getStreams, _internal: { parseSrt, findScenes, sdhCount, fmt, findTimes, slugify, normalizeImdbId } };
+module.exports = { getStreams, _internal: { parseSrt, findScenes, sdhCount, fmt } };
