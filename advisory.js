@@ -39,6 +39,18 @@ function slugify(s) {
     .replace(/ +/g, '-');
 }
 
+// Accepts 1368337, tt1368337, or similar, and returns tt + 7 digits when possible.
+function normalizeImdbId(id) {
+  const s = String(id || '').trim();
+  if (/^\d{1,10}$/.test(s)) return 'tt' + s.padStart(7, '0');
+  return s;
+}
+
+// Accepts only IMDb ids like tt0123456.
+function isImdbId(id) {
+  return typeof id === 'string' && /^tt\d{5,10}$/.test(id);
+}
+
 // timestamps like 12:30, 1:05:10, or "at 40 minutes"
 function findTimes(text) {
   const out = [];
@@ -47,21 +59,16 @@ function findTimes(text) {
   while ((m = re.exec(text)) !== null) {
     if (m[1]) {
       const parts = m[1].split(':').map(Number);
-      const mins = parts.length === 3 ? parts[1] : parts[1];
-      const secs = parts.length === 3 ? parts[2] : parts[1];
-      if (parts.length === 2 && parts[0] > 59) continue; // not a clock time
-      if (mins > 59 || secs > 59) continue;
+      // h:mm:ss -> check minutes and seconds; mm:ss -> check seconds
+      const minutes = parts.length === 3 ? parts[1] : parts[0];
+      const seconds = parts.length === 3 ? parts[2] : parts[1];
+      if (minutes > 59 || seconds > 59) continue;
       out.push(m[1]);
     } else {
       out.push(m[2] + ' min');
     }
   }
   return Array.from(new Set(out));
-}
-
-// Accepts only IMDb ids like tt0123456.
-function isImdbId(id) {
-  return typeof id === 'string' && /^tt\d{5,10}$/.test(id);
 }
 
 // IMDb Parents Guide (HTML fallback).
@@ -318,15 +325,16 @@ async function getStreams(imdbId, mediaType, season, episode, title, year) {
   let step = 'start';
   try {
     step = 'validate';
-    if (!isImdbId(imdbId)) return debugEntry('Invalid IMDb id: ' + imdbId);
+    const imdb = normalizeImdbId(imdbId);
+    if (!isImdbId(imdb)) return debugEntry('Invalid IMDb id: ' + imdbId);
     const type = mediaType === 'tv' ? 'tv' : 'movie';
-    const displayTitle = title || imdbId;
+    const displayTitle = title || imdb;
 
     step = 'sources';
     const jobs = [
-      fromTimings(imdbId).catch(() => null),
-      fromSubtitles(imdbId, type, season, episode).catch(e => ({ err: 'Subs: ' + e.message })),
-      fromImdb(imdbId).catch(e => ({ err: 'IMDb: ' + e.message }))
+      fromTimings(imdb).catch(() => null),
+      fromSubtitles(imdb, type, season, episode).catch(e => ({ err: 'Subs: ' + e.message })),
+      fromImdb(imdb).catch(e => ({ err: 'IMDb: ' + e.message }))
     ];
     if (title && type !== 'tv') {
       jobs.push(fromKidsInMind(title).catch(e => ({ err: 'KIM: ' + e.message })));
@@ -337,7 +345,7 @@ async function getStreams(imdbId, mediaType, season, episode, title, year) {
     const errors = all.filter(r => r && r.err).map(r => r.err);
 
     if (!results.length) {
-      return debugEntry('Nothing found for ' + displayTitle + ' (' + imdbId + ') ' + errors.join(' ; '));
+      return debugEntry('Nothing found for ' + displayTitle + ' (' + imdb + ') ' + errors.join(' ; '));
     }
 
     results.sort((x, y) => (y.manual ? 1 : 0) - (x.manual ? 1 : 0));
@@ -362,4 +370,4 @@ async function getStreams(imdbId, mediaType, season, episode, title, year) {
   }
 }
 
-module.exports = { getStreams, _internal: { parseSrt, findScenes, sdhCount, fmt, findTimes, slugify } };
+module.exports = { getStreams, _internal: { parseSrt, findScenes, sdhCount, fmt, findTimes, slugify, normalizeImdbId } };
