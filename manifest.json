@@ -2,7 +2,7 @@
 {
   "id": "ali8626-providers",
   "name": "Ali Providers",
-  "version": "1.0.13",
+  "version": "1.0.14",
   "description": "Personal Nuvio providers",
   "author": "ali8626",
   "scrapers": [
