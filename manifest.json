@@ -1,7 +1,7 @@
 {
   "id": "ali8626-providers",
   "name": "Ali Providers",
-  "version": "1.0.15",
+  "version": "1.0.16",
   "description": "Personal Nuvio providers",
   "author": "ali8626",
   "scrapers": [
@@ -27,6 +27,20 @@
       "author": "ali8626",
       "supportedTypes": ["movie", "tv"],
       "filename": "hdhub4u.js",
+      "enabled": true,
+      "hasSettings": false,
+      "contentLanguage": ["en", "hi"],
+      "formats": ["mp4", "mkv"],
+      "supportsExternalPlayer": true
+    },
+    {
+      "id": "4khdhub",
+      "name": "✅️ 4KHDHub",
+      "description": "4KHDHub provider (HubCloud / Hubdrive)",
+      "version": "1.0.0",
+      "author": "ali8626",
+      "supportedTypes": ["movie", "tv"],
+      "filename": "4khdhub.js",
       "enabled": true,
       "hasSettings": false,
       "contentLanguage": ["en", "hi"],
