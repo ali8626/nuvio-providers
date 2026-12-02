@@ -63,9 +63,9 @@
     },
     {
       "id": "advisory",
-      "name": "✅️ Content Advisory",
+      "name": "✅️ 1Content Advisory",
       "description": "Content advisory (IMDb Parents Guide, Kids-In-Mind, Mr. Skin)",
-      "version": "1.0.7",
+      "version": "1.0.8",
       "author": "ali8626",
       "supportedTypes": ["movie", "tv"],
       "filename": "advisory.js",
