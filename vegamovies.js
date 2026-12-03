@@ -418,18 +418,29 @@ async function hubcloudServers(url) {
 }
 
 async function vegadriveSkydrop(url) {
-  var page = await hget(url, NEXDRIVE);
-  if (!page.ok) return null;
-  var base = baseOfUrl(page.url);
-  var token = url.split('/s/').pop().split('?')[0].split('#')[0];
-  if (url.indexOf('/d/') !== -1) token = url.split('/d/').pop().split('/')[0].split('?')[0];
-  if (!token || token === url) return null;
+  var page = await hget(url, NEXDRIVE, { 'Cookie': 'xla=s4t' });
+  if (!page || !page.ok) return null;
+  var finalUrl = page.url || url;
+  var base = baseOfUrl(finalUrl);
+  var token = '';
+  if (finalUrl.indexOf('/s/') !== -1) {
+    token = finalUrl.split('/s/').pop().split('/')[0].split('?')[0].split('#')[0];
+  } else if (finalUrl.indexOf('/d/') !== -1) {
+    token = finalUrl.split('/d/').pop().split('/')[0].split('?')[0].split('#')[0];
+  }
+  if (!token || token === finalUrl) return null;
+  var hdrs = {
+    'Referer': finalUrl,
+    'Accept': 'application/json, text/plain, */*'
+  };
   for (var i = 0; i < 3; i++) {
-    var r = await hget(base + '/download-link/' + token + '/skydrop', base + '/s/' + token);
+    var r = await hget(base + '/download-link/' + token + '/skydrop', finalUrl, hdrs);
     var parsed = null;
     try { parsed = JSON.parse(r.text); } catch (e) {}
     var link = parsed && parsed.download_url ? parsed.download_url : '';
-    if (r.status === 200 && /^http/i.test(link)) return { name: 'V-Drive', url: link };
+    if (r.status === 200 && /^http/i.test(link)) {
+      return { name: 'V-Drive', url: link, headers: { 'Referer': finalUrl } };
+    }
     if (r.status !== 202) return null;
     await pause(Math.min((parsed && parsed.retry_after_ms) || 2500, 3000));
   }
