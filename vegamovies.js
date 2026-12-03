@@ -1,6 +1,6 @@
 var DEBUG = true;
 var HIDE_QUALITIES = []; // مثال: ["2160p"] لإخفاء جودات معينة
-var TMDB_API_KEY = ""; // اختياري: ضع مفتاح TMDB هنا إن توفر، وإلا يُستخدم العنوان من صفحة TMDB العامة
+var TMDB_API_KEY = ""; // اختياري: ضع مفتاح TMDB هنا إن توفر، وإلا يُستخدم Cinemeta ثم صفحة TMDB
 
 var VEGA_SITES = [
   { id: "v", label: "Vegamovies", base: "https://vegamovies.lease", aliases: ["vegamovies.lease", "new1.vegamovies.lease"] },
@@ -10,6 +10,7 @@ var VEGA_SITES = [
 var DEAD_HOSTS_RE = /megaup|viking|vik1ng|telegram|t\.me/i;
 var BUTTON_JUNK_RE = /vglist|t\.me|telegram|imdb\.com|google\.com\/search|whatsapp|share|facebook|twitter|pinterest|report|hubcloud\.(foo|cx)|\/admin|login|signup|\bidm\b|\bida\b|category|\/tag\/|\/author\/|\/page\//i;
 var TRUSTED_CDN_RE = /\.r2\.dev|\.r2\.cloudflarestorage\.com|pixeldrain\.dev\/api|googleusercontent\.com|video-downloads\.googleusercontent/i;
+var DRIVE_PAGE_CACHE = {};
 
 function browserHeaders(referer) {
   var h = {
@@ -52,14 +53,6 @@ function decodeDoubleB64(str) {
   var once = decodeB64(str);
   if (!once) return null;
   return decodeB64(once);
-}
-
-function decodeParam(str) {
-  var once = decodeB64(str);
-  if (!once) return null;
-  if (/^https?:\/\//i.test(once)) return once;
-  var twice = decodeB64(once);
-  return (twice && /^https?:\/\//i.test(twice)) ? twice : null;
 }
 
 function stripTags(html) {
@@ -157,6 +150,8 @@ async function safeFetchText(url, opts, debugCollector) {
 
 async function getTmdbMeta(tmdbId, mediaType, dbg) {
   var type = (mediaType === "tv") ? "tv" : "movie";
+  var stremType = (type === "tv") ? "series" : "movie";
+
   if (TMDB_API_KEY) {
     var apiUrl = "https://api.themoviedb.org/3/" + type + "/" + encodeURIComponent(tmdbId) + "?api_key=" + encodeURIComponent(TMDB_API_KEY);
     var rawJson = await safeFetchText(apiUrl, { headers: { "Accept": "application/json" } }, dbg);
@@ -170,6 +165,22 @@ async function getTmdbMeta(tmdbId, mediaType, dbg) {
       } catch (e) {}
     }
   }
+
+  var cineUrl = "https://v3-cinemeta.strem.io/meta/" + stremType + "/tmdb:" + encodeURIComponent(tmdbId) + ".json";
+  var cineJson = await safeFetchText(cineUrl, { headers: { "Accept": "application/json" } }, dbg);
+  if (cineJson) {
+    try {
+      var cData = JSON.parse(cineJson);
+      var metaObj = cData && cData.meta ? cData.meta : null;
+      if (metaObj && metaObj.name) {
+        var yStr = "";
+        var yrMatch = String(metaObj.year || metaObj.releaseInfo || "").match(/(\d{4})/);
+        if (yrMatch) yStr = yrMatch[1];
+        return { title: String(metaObj.name).trim(), year: yStr };
+      }
+    } catch (e) {}
+  }
+
   var pageUrl = "https://www.themoviedb.org/" + type + "/" + encodeURIComponent(tmdbId);
   var html = await safeFetchText(pageUrl, { headers: browserHeaders("https://www.themoviedb.org/") }, dbg);
   if (!html) return null;
@@ -180,6 +191,31 @@ async function getTmdbMeta(tmdbId, mediaType, dbg) {
   var yearStr = yMatch ? yMatch[1] : "";
   var clean = pageTitle.replace(/\(\d{4}\)/g, "").trim();
   return clean ? { title: clean, year: yearStr } : null;
+}
+
+async function fetchDrivePageCached(url, dbg) {
+  if (!url) return null;
+  if (DRIVE_PAGE_CACHE[url]) return DRIVE_PAGE_CACHE[url];
+
+  var referers = [
+    "https://nexdrive.beer/",
+    originOf(url) + "/",
+    "https://vegamovies.lease/"
+  ];
+
+  for (var i = 0; i < referers.length; i++) {
+    var h = browserHeaders(referers[i]);
+    h["Upgrade-Insecure-Requests"] = "1";
+    var html = await safeFetchText(url, { headers: h }, dbg);
+    if (!html) continue;
+    if (/file (is )?deleted|not found/i.test(html)) {
+      if (dbg) dbg.push(hostOf(url) + ": deleted/not found");
+      return null;
+    }
+    DRIVE_PAGE_CACHE[url] = html;
+    return html;
+  }
+  return null;
 }
 
 async function searchSite(site, query, dbg) {
@@ -564,6 +600,7 @@ function finalizeStreams(streams, debugTitle) {
 }
 
 async function getStreams(tmdbId, mediaType, season, episode) {
+  DRIVE_PAGE_CACHE = {};
   var dbg = [];
   var isTv = mediaType === "tv";
   try {
@@ -605,14 +642,13 @@ async function getStreams(tmdbId, mediaType, season, episode) {
       var qLabel = grp.qualityNum ? (grp.qualityNum + "p") : "1080p";
       for (var u = 0; u < grp.urls.length; u++) {
         var hopUrl = grp.urls[u];
-        var dHtml = await safeFetchText(hopUrl, { headers: browserHeaders("https://nexdrive.beer/") }, dbg);
+        var dHtml = await fetchDrivePageCached(hopUrl, dbg);
         if (!dHtml) continue;
-        if (/file (is )?deleted|not found/i.test(dHtml)) continue;
         var parsedDrive = parseDrivePage(dHtml, isTv ? episode : null);
         for (var sv = 0; sv < parsedDrive.servers.length; sv++) {
           var targetHref = parsedDrive.servers[sv].href;
           if (/nexdrive/i.test(targetHref)) {
-            var subHtml = await safeFetchText(targetHref, { headers: browserHeaders(hopUrl) }, dbg);
+            var subHtml = await fetchDrivePageCached(targetHref, dbg);
             if (!subHtml) continue;
             var subDrive = parseDrivePage(subHtml, isTv ? episode : null);
             for (var x = 0; x < subDrive.servers.length; x++) {
