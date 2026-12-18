@@ -182,7 +182,7 @@ async function fromImdbHtml(imdbId) {
   const times = findTimes(allNotes.join(' '));
   const overlay = buildOverlaySummary(categoriesMap, times);
   const text = allNotes.length ? allNotes.join(' | ') : overlay;
-  return { source: 'IMDb', url, rating: overlay, overlay, text, times };
+  return { source: 'IMDb', url, rating: '', overlay, text, times };
 }
 
 // IMDb via its public GraphQL endpoint across NUDITY, VIOLENCE, and PROFANITY
@@ -230,7 +230,7 @@ async function fromImdbGraphql(imdbId) {
   return {
     source: 'IMDb',
     url: 'https://www.imdb.com/title/' + imdbId + '/parentalguide',
-    rating: overlay,
+    rating: '',
     overlay,
     text,
     times
@@ -259,10 +259,25 @@ async function fromKidsInMind(title) {
     const url = 'https://kids-in-mind.com/' + slug[0] + '/' + slug + '.htm';
     try {
       const text = stripTags(await get(url));
-      const m = text.match(/SEX\s*\/\s*NUDITY\s*(\d+)\s*(.*?)(?:VIOLENCE\s*\/\s*GORE|$)/i);
+      const m = text.match(/SEX\s*\/\s*NUDITY\s*(\d{1,2})\b\s*(.*?)(?=VIOLENCE\s*\/\s*GORE|$)/i);
       if (!m) { tried.push(slug + ':nomatch'); continue; }
+      const sexScore = m[1];
+      const vMatch = text.match(/VIOLENCE\s*\/\s*GORE\s*(\d{1,2})\b/i);
+      const pMatch = text.match(/PROFANITY\s*\/\s*LANGUAGE\s*(\d{1,2})\b|LANGUAGE\s*(\d{1,2})\b/i);
+      const scores = [
+        'العري: ' + sexScore + '/10',
+        vMatch ? 'العنف: ' + vMatch[1] + '/10' : '',
+        pMatch ? 'الألفاظ: ' + (pMatch[1] || pMatch[2]) + '/10' : ''
+      ].filter(Boolean).join(' | ');
       const desc = m[2].length > 220 ? m[2].slice(0, 217) + '...' : m[2];
-      return { source: 'Kids-In-Mind', url, rating: m[1] + '/10', text: desc, times: findTimes(m[2]) };
+      return {
+        source: 'Kids-In-Mind',
+        url,
+        rating: sexScore + '/10',
+        overlay: scores,
+        text: desc,
+        times: findTimes(m[2])
+      };
     } catch (e) { tried.push(slug + ':' + e.message.replace(/ https?:\S+/, '')); }
   }
   throw new Error(tried.join(', '));
@@ -337,10 +352,11 @@ async function getStreams(tmdbId, mediaType, season, episode) {
       }
       const textAr = await toArabic(r.text);
       const when = r.times.length ? ' | التوقيتات: ' + r.times.join('، ') : '';
+      const rateBadge = r.rating ? ' [' + r.rating + ']' : '';
       const summary = r.overlay ? r.overlay + ' — ' : '';
       const shortDesc = textAr ? (textAr.length > 180 ? textAr.slice(0, 177) + '...' : textAr) : '';
       return {
-        name: '⚠️ إرشاد أبوي - ' + r.source,
+        name: '⚠️ إرشاد أبوي - ' + r.source + rateBadge,
         title: summary + shortDesc + when,
         overlay: r.overlay || '',
         url: r.url,
