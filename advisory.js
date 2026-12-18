@@ -55,7 +55,7 @@ function buildOverlaySummary(categoriesMap, times) {
   const parts = [];
   order.forEach(item => {
     const c = categoriesMap[item.key];
-    if (c && c.severity) {
+    if (c) {
       parts.push(item.ar + ': ' + severityAr(c.severity));
     }
   });
@@ -63,6 +63,11 @@ function buildOverlaySummary(categoriesMap, times) {
     parts.push('التوقيتات: ' + times.slice(0, 4).join('، '));
   }
   return parts.join(' | ');
+}
+
+function extractSeverityFromSnippet(snippet) {
+  const m = /\b(None|Mild|Moderate|Severe)\b/i.exec(String(snippet || ''));
+  return m ? normalizeSeverity(m[1]) : '';
 }
 
 // Fallback when TMDB blocks the page (HTTP 403): map TMDB id -> IMDb id via Wikidata (no key).
@@ -117,15 +122,14 @@ async function tmdbInfoPage(tmdbId, mediaType) {
   return { imdbId, title, year };
 }
 
-// IMDb Parents Guide (best-effort) across NUDITY, VIOLENCE, and PROFANITY.
+// IMDb Parents Guide HTML (embedded JSON + text fallback across NUDITY, VIOLENCE, and PROFANITY)
 async function fromImdbHtml(imdbId) {
   const url = 'https://www.imdb.com/title/' + imdbId + '/parentalguide';
   const html = await get(url);
   const categoriesMap = {};
   const allNotes = [];
 
-  const keys = ['NUDITY', 'VIOLENCE', 'PROFANITY'];
-  keys.forEach(key => {
+  ['NUDITY', 'VIOLENCE', 'PROFANITY'].forEach(key => {
     const idx = html.indexOf('"' + key + '"');
     let sev = '';
     const notes = [];
@@ -150,17 +154,25 @@ async function fromImdbHtml(imdbId) {
   });
 
   if (!Object.keys(categoriesMap).length) {
-    const text = stripTags(html);
-    const k = text.search(/Sex\s*&\s*Nudity/i);
-    if (k >= 0) {
-      let part = text.slice(k + 12, k + 2500);
-      const e = part.search(/Violence\s*&\s*Gore/i);
-      if (e >= 0) part = part.slice(0, e);
-      part = part.trim();
-      const sv = part.match(/^(None|Mild|Moderate|Severe)\b/i);
-      categoriesMap.NUDITY = { severity: sv ? normalizeSeverity(sv[1]) : '', notes: part.length > 20 ? [part.slice(0, 220)] : [] };
-      if (part.length > 20) allNotes.push(part.slice(0, 220));
-    }
+    const plain = stripTags(html);
+    const sections = [
+      { key: 'NUDITY', re: /Sex\s*&\s*Nudity([\s\S]{0,1200}?)(?=Violence\s*&\s*Gore|$)/i },
+      { key: 'VIOLENCE', re: /Violence\s*&\s*Gore([\s\S]{0,1200}?)(?=Profanity|Alcohol,\s*Drugs|Frightening|$)/i },
+      { key: 'PROFANITY', re: /Profanity([\s\S]{0,1200}?)(?=Alcohol,\s*Drugs|Frightening|MPAA|$)/i }
+    ];
+
+    sections.forEach(sec => {
+      const m = sec.re.exec(plain);
+      if (!m || !m[1]) return;
+      const body = m[1].trim();
+      const sev = extractSeverityFromSnippet(body);
+      const cleanBody = body.replace(/^(None|Mild|Moderate|Severe)\s*/i, '').trim();
+      const shortNote = cleanBody.length > 150 ? cleanBody.slice(0, 147) + '...' : cleanBody;
+      if (sev || shortNote) {
+        categoriesMap[sec.key] = { severity: sev, notes: shortNote ? [shortNote] : [] };
+        if (shortNote) allNotes.push(shortNote);
+      }
+    });
   }
 
   if (!Object.keys(categoriesMap).length) {
@@ -170,8 +182,7 @@ async function fromImdbHtml(imdbId) {
   const times = findTimes(allNotes.join(' '));
   const overlay = buildOverlaySummary(categoriesMap, times);
   const text = allNotes.length ? allNotes.join(' | ') : overlay;
-  const rating = overlay || (categoriesMap.NUDITY && categoriesMap.NUDITY.severity) || '';
-  return { source: 'IMDb', url, rating, overlay, text, times };
+  return { source: 'IMDb', url, rating: overlay, overlay, text, times };
 }
 
 // IMDb via its public GraphQL endpoint across NUDITY, VIOLENCE, and PROFANITY
@@ -187,6 +198,9 @@ async function fromImdbGraphql(imdbId) {
   const body = await res.text();
   if (!res.ok) throw new Error('GraphQL HTTP ' + res.status);
   const j = JSON.parse(body);
+  if (j && Array.isArray(j.errors) && j.errors.length && !j.data) {
+    throw new Error('GraphQL error: ' + (j.errors[0].message || 'unknown'));
+  }
   const cats = (((j.data || {}).title || {}).parentsGuide || {}).categories || [];
   if (!cats.length) throw new Error('GraphQL: no categories');
 
@@ -213,11 +227,10 @@ async function fromImdbGraphql(imdbId) {
   const times = findTimes(allNotes.join(' '));
   const overlay = buildOverlaySummary(categoriesMap, times);
   const text = allNotes.length ? allNotes.join(' | ') : overlay;
-  const rating = overlay || (categoriesMap.NUDITY && categoriesMap.NUDITY.severity) || '';
   return {
     source: 'IMDb',
     url: 'https://www.imdb.com/title/' + imdbId + '/parentalguide',
-    rating,
+    rating: overlay,
     overlay,
     text,
     times
@@ -323,11 +336,12 @@ async function getStreams(tmdbId, mediaType, season, episode) {
         return { name: '⏱️ ' + r.source, title: r.text, url: r.url, quality: 'Info', headers: {} };
       }
       const textAr = await toArabic(r.text);
-      const when = r.times.length ? ' | التوقيتات: ' + r.times.join('، ') : ' | لا توجد توقيتات دقيقة';
-      const rate = r.rating ? ' [' + r.rating + ']' : '';
+      const when = r.times.length ? ' | التوقيتات: ' + r.times.join('، ') : '';
+      const summary = r.overlay ? r.overlay + ' — ' : '';
+      const shortDesc = textAr ? (textAr.length > 180 ? textAr.slice(0, 177) + '...' : textAr) : '';
       return {
-        name: '⚠️ دليل المحتوى - ' + r.source + rate,
-        title: textAr + when,
+        name: '⚠️ إرشاد أبوي - ' + r.source,
+        title: summary + shortDesc + when,
         overlay: r.overlay || '',
         url: r.url,
         quality: 'Info',
