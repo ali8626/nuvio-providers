@@ -382,8 +382,8 @@ async function resolveLink(url) {
   return [];
 }
 
-// وضع التشخيص: عند الفشل يظهر سطر في قائمة السيرفرات يشرح السبب. اجعله false بعد أن يعمل المزوّد.
-var DEBUG = true;
+// وضع التشخيص معطّل لإخفاء MoviesDrive DEBUG
+var DEBUG = false;
 
 function debugStream(msg) {
   return [{ name: 'MoviesDrive DEBUG', title: msg, url: 'https://example.com/debug.mp4', quality: 'Unknown', headers: {}, provider: 'moviesdrive' }];
@@ -482,13 +482,12 @@ function finalizeStreams(list) {
     return d !== 0 ? d : a.__i - b.__i;
   });
   real.forEach(function (s) { delete s.__i; });
-  return real.concat(debug);
+  return real;
 }
 
 async function getStreams(tmdbId, mediaType, season, episode) {
   return finalizeStreams(await getStreamsRaw(tmdbId, mediaType, season, episode));
 }
-
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { getStreams: getStreams };
