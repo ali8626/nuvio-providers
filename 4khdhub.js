@@ -1,6 +1,5 @@
 // 4KHDHub provider for Nuvio (port of invoke4khdhub from CineStreamExtractors.kt)
 // Status: search, page parsing and redirect decoding ported; links are resolved with the HubCloud / Hubdrive / GDFlix resolvers (untested in Nuvio).
-
 var TMDB_API_KEY = ''; // اختياري: إن تركته فارغًا نستخدم aiometadata
 var FALLBACK_BASE = 'https://new11.hdhub4u.cl';
 var DOMAINS_URL = 'https://cdn.jsdelivr.net/gh/phisher98/TVVVV@main/domains.json';
@@ -28,6 +27,7 @@ function qualityOf(text) {
 }
 
 var _urls = null;
+
 async function getUrlsMap() {
   if (_urls) return _urls;
   try { _urls = JSON.parse(await getText(URLS_JSON)); } catch (e) { _urls = {}; }
@@ -62,6 +62,7 @@ async function getMeta(tmdbId, mediaType) {
       imdbId: (j.external_ids && j.external_ids.imdb_id) || j.imdb_id || ''
     };
   }
+
   // بدون مفتاح: نقرأ العنوان والسنة من صفحة TMDB العامة
   try {
     // نحاول عدة صيغ ونرسل ترويسات تشبه المتصفح (الصفحة ترفض أحيانًا الطلبات البسيطة بخطأ 403)
@@ -85,6 +86,7 @@ async function getMeta(tmdbId, mediaType) {
       } catch (e2) {}
     }
   } catch (e) {}
+
   // احتياطي أخير (غير مؤكد العمل)
   var stremioType = kind === 'tv' ? 'series' : 'movie';
   var res = JSON.parse(await getText(AIOMETA + '/' + stremioType + '/tmdb:' + tmdbId + '.json'));
@@ -193,7 +195,6 @@ async function resolveHubCloud(url) {
   var sm = /<i[^>]*id=["']size["'][^>]*>([\s\S]*?)<\/i>/i.exec(doc);
   var size = sm ? strip(sm[1]) : '';
   var quality = qFrom(header);
-
   var pm = /var\s+pxl\s*=\s*["']([^"']+)["']/.exec(doc);
   var pixel = pm ? pm[1] : '';
 
@@ -235,6 +236,7 @@ async function resolveHubCloud(url) {
     } catch (e) {}
     return [];
   }));
+
   return results.reduce(function (acc, r) { return acc.concat(r); }, []);
 }
 
@@ -301,6 +303,7 @@ async function resolveGDFlix(url) {
     } catch (e) {}
     return [];
   }));
+
   return results.reduce(function (acc, r) { return acc.concat(r); }, []);
 }
 
@@ -309,7 +312,9 @@ async function resolveLink(url) {
     if (/gdflix|gdlink/i.test(url)) return await resolveGDFlix(url);
     if (/hubcloud|vcloud/i.test(url)) return await resolveHubCloud(url);
     if (/hubdrive/i.test(url)) return await resolveHubdrive(url);
-  } catch (e) { _dbg.push(hostOf(url) + ': ' + (e && e.message ? e.message : e)); }
+  } catch (e) {
+    _dbg.push(hostOf(url) + ': ' + (e && e.message ? e.message : e));
+  }
   return [];
 }
 
@@ -320,8 +325,13 @@ async function resolveHubdrive(url) {
   var r = await fetch(url, { headers: { 'User-Agent': UA, 'Referer': hostOfBase(url) + '/' } });
   if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + String(url).replace(/^https?:\/\//, '').slice(0, 40));
   var html = await r.text();
-  var a = anchors(html).filter(function (x) { return /btn-success1|btn-primary/.test(x.cls) && x.href && /^https?:/.test(x.href); })[0];
-  if (!a) { _dbg.push(hostOfBase(url).replace(/^https?:\/\//, '') + ': no button in hubdrive page'); return []; }
+  var a = anchors(html).filter(function (x) {
+    return /btn-success1|btn-primary/.test(x.cls) && x.href && /^https?:/.test(x.href);
+  })[0];
+  if (!a) {
+    _dbg.push(hostOfBase(url).replace(/^https?:\/\//, '') + ': no button in hubdrive page');
+    return [];
+  }
   if (/hubdrive/i.test(a.href)) return [];
   return resolveLink(a.href);
 }
@@ -332,6 +342,7 @@ function hostOfBase(u) {
 }
 
 // ===== أدوات مساعدة (فك الروابط الوسيطة) =====
+
 function absUrl(base, u) {
   if (/^https?:\/\//i.test(u)) return u;
   return base + (u.charAt(0) === '/' ? '' : '/') + u;
@@ -377,12 +388,10 @@ async function getRedirectLinks(url) {
       try { direct = strip(await getText(wp + '?re=' + data)).trim(); } catch (e) {}
     }
     return encodedUrl || direct;
-  } catch (e) { return ''; }
+  } catch (e) {
+    return '';
+  }
 }
-
-
-
-
 
 function hostOf(u) {
   var m = /^https?:\/\/([^\/]+)/i.exec(u);
@@ -409,6 +418,7 @@ function divBlocks(html, cls) {
 }
 
 // ===== 4KHDHub =====
+
 var FALLBACK_4K = 'https://4khdhub.one';
 
 async function base4k() {
@@ -431,7 +441,9 @@ async function searchCards(base, title) {
   return out;
 }
 
-function pad2(n) { return n < 10 ? '0' + n : String(n); }
+function pad2(n) {
+  return n < 10 ? '0' + n : String(n);
+}
 
 function blockLinks(inner) {
   var out = [];
@@ -444,39 +456,59 @@ function blockLinks(inner) {
   return out;
 }
 
-// وضع التشخيص: عند الفشل يظهر سطر في قائمة السيرفرات يشرح السبب. اجعله false بعد أن يعمل المزوّد.
-var DEBUG = true;
+// وضع التشخيص معطّل لإخفاء 4KHDHub DEBUG
+var DEBUG = false;
 
 function debugStream(msg) {
-  return [{ name: '4KHDHub DEBUG', title: msg, url: 'https://example.com/debug.mp4', quality: 'Unknown', headers: {}, provider: 'fourkhdhub' }];
+  return [{
+    name: '4KHDHub DEBUG',
+    title: msg,
+    url: 'https://example.com/debug.mp4',
+    quality: 'Unknown',
+    headers: {},
+    provider: 'fourkhdhub'
+  }];
 }
 
 async function getStreamsRaw(tmdbId, mediaType, season, episode) {
   var step = 'start';
   _dbg = [];
-  function fail(m) { return DEBUG ? debugStream(m + (_dbg.length ? ' | ' + _dbg.slice(0, 3).join(' | ') : '')) : []; }
+
+  function fail(m) {
+    return DEBUG ? debugStream(m + (_dbg.length ? ' | ' + _dbg.slice(0, 3).join(' | ') : '')) : [];
+  }
+
   try {
     step = 'base';
     var base = await base4k();
     step = 'meta (tmdb ' + tmdbId + ')';
     var meta = await getMeta(tmdbId, mediaType);
     if (!meta || !meta.title) return fail('no title from metadata');
+
     var isTv = mediaType === 'tv';
     var s = Number(season), e = Number(episode);
-
     step = 'search "' + meta.title + '"';
     var cards = await searchCards(base, meta.title);
     var tl = meta.title.toLowerCase();
-    var pick = cards.filter(function (c) { return c.text.indexOf(tl) !== -1 && (!meta.year || c.text.indexOf(String(meta.year)) !== -1); })[0];
-    if (!pick && isTv) pick = cards.filter(function (c) { return c.text.indexOf(tl) !== -1; })[0];
-    if (!pick) return fail('no match "' + meta.title + '" ' + (meta.year || '') + ' @ ' + hostOf(base) + ' (cards=' + cards.length + ')');
+    var pick = cards.filter(function (c) {
+      return c.text.indexOf(tl) !== -1 && (!meta.year || c.text.indexOf(String(meta.year)) !== -1);
+    })[0];
+    if (!pick && isTv) {
+      pick = cards.filter(function (c) { return c.text.indexOf(tl) !== -1; })[0];
+    }
+    if (!pick) {
+      return fail('no match "' + meta.title + '" ' + (meta.year || '') + ' @ ' + hostOf(base) + ' (cards=' + cards.length + ')');
+    }
 
     step = 'post page';
     var html = await getText(absUrl(base, pick.href));
     var raw = []; // { url, label }
+
     if (!isTv) {
       divBlocks(html, 'download-item').forEach(function (b) {
-        blockLinks(b.inner).forEach(function (u) { raw.push({ url: u, label: strip(b.inner).slice(0, 60) }); });
+        blockLinks(b.inner).forEach(function (u) {
+          raw.push({ url: u, label: strip(b.inner).slice(0, 60) });
+        });
       });
     } else {
       var tag = ('S' + pad2(s) + 'E' + pad2(e)).toLowerCase();
@@ -484,12 +516,20 @@ async function getStreamsRaw(tmdbId, mediaType, season, episode) {
         var t = divBlocks(b.inner, 'episode-file-title')[0];
         if (!t || strip(t.inner).toLowerCase().indexOf(tag) === -1) return;
         divBlocks(b.inner, 'episode-links').forEach(function (l) {
-          blockLinks(l.inner).forEach(function (u) { raw.push({ url: u, label: strip(t.inner).slice(0, 60) }); });
+          blockLinks(l.inner).forEach(function (u) {
+            raw.push({ url: u, label: strip(t.inner).slice(0, 60) });
+          });
         });
       });
     }
+
     var seen = {};
-    raw = raw.filter(function (r) { if (seen[r.url]) return false; seen[r.url] = true; return true; });
+    raw = raw.filter(function (r) {
+      if (seen[r.url]) return false;
+      seen[r.url] = true;
+      return true;
+    });
+
     if (!raw.length) return fail('post "' + pick.text.slice(0, 40) + '" found but no download links');
 
     step = 'resolve ' + raw.length + ' links';
@@ -515,6 +555,7 @@ async function getStreamsRaw(tmdbId, mediaType, season, episode) {
         };
       });
     }));
+
     var out = results.reduce(function (acc, r) { return acc.concat(r); }, []);
     if (!out.length) {
       var hs = Object.keys(hosts).map(function (k) { return k + ' x' + hosts[k]; }).join(', ');
@@ -541,24 +582,31 @@ function finalizeStreams(list) {
   list = list || [];
   var real = list.filter(function (s) { return !(s && /DEBUG/.test(String(s.name || ''))); });
   var debug = list.filter(function (s) { return s && /DEBUG/.test(String(s.name || '')); });
+
   real = real.filter(function (s) {
     var q = qualityNum(s.quality) || qualityNum(s.title);
     return HIDE_QUALITIES.map(qualityNum).indexOf(q) === -1;
   });
+
   var idx = {};
-  real.forEach(function (s, i) { idx[i] = s; s.__i = i; });
+  real.forEach(function (s, i) {
+    idx[i] = s;
+    s.__i = i;
+  });
+
   real.sort(function (a, b) {
-    var d = (qualityNum(b.quality) || qualityNum(b.title)) - (qualityNum(a.quality) || qualityNum(a.title));
+    var d = (qualityNum(b.quality) || qualityNum(b.title)) -
+      (qualityNum(a.quality) || qualityNum(a.title));
     return d !== 0 ? d : a.__i - b.__i;
   });
+
   real.forEach(function (s) { delete s.__i; });
-  return real.concat(debug);
+  return real;
 }
 
 async function getStreams(tmdbId, mediaType, season, episode) {
   return finalizeStreams(await getStreamsRaw(tmdbId, mediaType, season, episode));
 }
-
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { getStreams: getStreams };
