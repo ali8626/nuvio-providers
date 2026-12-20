@@ -1,7 +1,7 @@
 {
   "id": "ali8626-providers",
-  "name": "Ali Providers",
-  "version": "1.0.16",
+  "name": "AliPlay",
+  "version": "1.0.17",
   "description": "Personal Nuvio providers",
   "author": "ali8626",
   "scrapers": [
@@ -46,34 +46,6 @@
       "contentLanguage": ["en", "hi"],
       "formats": ["mp4", "mkv"],
       "supportsExternalPlayer": true
-    },
-    {
-      "id": "vegamovies",
-      "name": "✅️ VegaMovies",
-      "description": "VegaMovies provider (V-Cloud / FastDL / HubCloud)",
-      "version": "1.0.13",
-      "author": "ali8626",
-      "supportedTypes": ["movie", "tv"],
-      "filename": "vegamovies.js",
-      "enabled": true,
-      "hasSettings": false,
-      "contentLanguage": ["en", "hi"],
-      "formats": ["mp4", "mkv"],
-      "supportsExternalPlayer": true
-    },
-    {
-      "id": "advisory",
-      "name": "✅️ 1Content Advisory",
-      "description": "Content advisory (IMDb Parents Guide, Kids-In-Mind, Mr. Skin)",
-      "version": "1.0.11",
-      "author": "ali8626",
-      "supportedTypes": ["movie", "tv"],
-      "filename": "advisory.js",
-      "enabled": true,
-      "hasSettings": false,
-      "contentLanguage": ["ar", "en"],
-      "formats": ["mp4", "mkv"],
-      "supportsExternalPlayer": false
     }
   ]
 }
